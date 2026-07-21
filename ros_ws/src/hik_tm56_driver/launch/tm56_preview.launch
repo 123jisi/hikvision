@@ -1,0 +1,25 @@
+<launch>
+  <!-- By default this is a one-command camera + ROS preview launch. -->
+  <arg name="start_driver" default="true"/>
+  <arg name="serial" default=""/>
+  <arg name="driver_node_name" default="thermal_camera"/>
+  <arg name="camera_namespace" default="/$(arg driver_node_name)"/>
+  <arg name="config" default="$(find hik_tm56_driver)/config/default.yaml"/>
+  <arg name="camera_info_url" default=""/>
+  <arg name="display_fps" default="15"/>
+
+  <group if="$(arg start_driver)">
+    <include file="$(find hik_tm56_driver)/launch/hik_tm56.launch">
+      <arg name="node_name" value="$(arg driver_node_name)"/>
+      <arg name="serial" value="$(arg serial)"/>
+      <arg name="config" value="$(arg config)"/>
+      <arg name="camera_info_url" value="$(arg camera_info_url)"/>
+    </include>
+  </group>
+
+  <node pkg="hik_tm56_driver" type="tm56_ros_preview.py" name="tm56_preview"
+        output="screen" required="true">
+    <param name="camera_namespace" value="$(arg camera_namespace)"/>
+    <param name="display_fps" value="$(arg display_fps)"/>
+  </node>
+</launch>

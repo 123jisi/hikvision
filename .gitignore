@@ -1,0 +1,29 @@
+# Local agent/editor state
+/.agents/
+/.claude/
+/.codex/
+/.vscode/
+
+# Project handoff contains workstation paths, device identity, and test history.
+/HANDOFF.md
+
+# Catkin outputs
+/ros_ws/build/
+/ros_ws/devel/
+/ros_ws/install/
+
+# Standalone tool outputs and captured data
+/tm56_tool/bin/
+/tm56_tool/sessions/
+/tm56_tool/comparison_*.csv
+/tm56_tool/comparison_*.html
+__pycache__/
+*.py[cod]
+*.o
+
+# Retained only for local traceability; never select this SDK for a build.
+/sdk/archive/
+
+# Runtime/editor noise
+*.log
+.DS_Store

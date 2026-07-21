@@ -1,0 +1,23 @@
+# Device selection and coordinate contract.
+serial: ""
+frame_id: thermal_camera_optical_frame
+camera_name: thermal_camera
+camera_info_url: ""
+
+# Leave empty to use the SDK selected at build time (x86_64 or aarch64).
+# For a custom deployment, this must be that SDK's directory containing the .so files.
+sdk_library_path: ""
+
+# Stable, vendor-neutral outputs.
+publish_temperature: true
+publish_visual: true
+
+# Vendor-native uint16 values. This is a debug interface and is off by default.
+publish_temperature_raw: false
+
+# Runtime resilience and buffering.
+queue_capacity: 8
+topic_queue_size: 2
+reconnect_interval: 2.0
+frame_timeout: 2.0
+command_timeout: 2.0

@@ -1,0 +1,13 @@
+<launch>
+  <arg name="node_name" default="thermal_camera"/>
+  <arg name="serial" default=""/>
+  <arg name="config" default="$(find hik_tm56_driver)/config/default.yaml"/>
+  <arg name="camera_info_url" default=""/>
+
+  <node pkg="hik_tm56_driver" type="hik_tm56_node" name="$(arg node_name)"
+        output="screen" respawn="false">
+    <rosparam command="load" file="$(arg config)"/>
+    <param name="serial" value="$(arg serial)"/>
+    <param name="camera_info_url" value="$(arg camera_info_url)"/>
+  </node>
+</launch>

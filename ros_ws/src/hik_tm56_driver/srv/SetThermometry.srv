@@ -1,0 +1,20 @@
+# Supported TM56 range IDs: 2 = low (-20..150 C), 3 = high (100..550 C).
+int32 temperature_range
+float64 emissivity
+float64 distance_m
+bool environment_enabled
+float64 environment_temperature_c
+bool reflective_enabled
+float64 reflective_temperature_c
+---
+bool command_accepted
+bool command_completed
+bool readback_valid
+int32 readback_temperature_range
+float64 readback_emissivity
+float64 readback_distance_m
+bool readback_environment_enabled
+float64 readback_environment_temperature_c
+bool readback_reflective_enabled
+float64 readback_reflective_temperature_c
+string message
