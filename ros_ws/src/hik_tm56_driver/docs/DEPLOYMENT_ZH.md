@@ -319,6 +319,7 @@ serial: "F10615613"
 frame_id: thermal_camera_optical_frame
 camera_name: thermal_camera
 camera_info_url: "file:///home/robot/robot_config/tm56_calibration.yaml"
+resolution: "640x512"
 
 sdk_library_path: ""
 
@@ -338,6 +339,8 @@ command_timeout: 2.0
 - 必须填写序列号，避免以后接入第二台海康设备时选错相机；
 - 上层算法固定消费 `temperature/image_raw`，不要消费厂家原始 Topic；
 - `publish_temperature_raw` 保持关闭，除非正在排查厂家原始值；
+- `resolution` 可选 `640x512`（默认原生）、`320x256`、`160x128`；这是 ROS
+  输出缩小档位，相机传感器和 USB 测温复合码流始终是 640×512；
 - 不需要显示画面且带宽紧张时可关闭 `publish_visual`；
 - Driver 启动时只读测温配置，不会自动写相机；
 - `sdk_library_path` 保持为空即可使用构建/安装时选中的平台 SDK；
@@ -381,6 +384,7 @@ source /data/hikvision/ros_ws/install/setup.bash
 roslaunch hik_tm56_driver hik_tm56.launch \
   serial:=F10615613 \
   config:=/home/robot/robot_config/tm56.yaml \
+  resolution:=640x512 \
   camera_info_url:=file:///home/robot/robot_config/tm56_calibration.yaml
 ```
 
@@ -406,8 +410,8 @@ rosrun hik_tm56_driver verify_topics.py
 
 该工具会验证至少 3 个连续同步帧：
 
-- 温度图是 640×512 `32FC1`；
-- 可见图是 640×512 `bgr8`；
+- 温度图尺寸与 `resolution` 档位一致，编码为 `32FC1`；
+- 可见图尺寸与 `resolution` 档位一致，编码为 `bgr8`；
 - `CameraInfo` 尺寸正确；
 - 三者 `stamp`、`seq`、`frame_id` 完全一致；
 - seq 连续；

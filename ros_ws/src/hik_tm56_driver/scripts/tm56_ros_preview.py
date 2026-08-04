@@ -15,8 +15,7 @@ import rospy
 from sensor_msgs.msg import Image
 
 
-EXPECTED_WIDTH = 640
-EXPECTED_HEIGHT = 512
+SUPPORTED_DIMENSIONS = {(640, 512), (320, 256), (160, 128)}
 DEFAULT_NAMESPACE = "/thermal_camera"
 
 
@@ -32,8 +31,9 @@ def header_key(message):
 def validate_visual(message):
     if message.encoding != "bgr8":
         raise ValueError("画面编码为 %r，预期 bgr8" % message.encoding)
-    if message.width != EXPECTED_WIDTH or message.height != EXPECTED_HEIGHT:
-        raise ValueError("画面尺寸为 %dx%d，预期 640x512" % (message.width, message.height))
+    if (message.width, message.height) not in SUPPORTED_DIMENSIONS:
+        raise ValueError("画面尺寸为 %dx%d，不是支持的输出档位" %
+                         (message.width, message.height))
     if message.step != message.width * 3:
         raise ValueError("画面 step=%d，预期 %d" % (message.step, message.width * 3))
     if len(message.data) != message.step * message.height:
@@ -44,8 +44,9 @@ def validate_visual(message):
 def validate_temperature(message):
     if message.encoding != "32FC1":
         raise ValueError("温度编码为 %r，预期 32FC1" % message.encoding)
-    if message.width != EXPECTED_WIDTH or message.height != EXPECTED_HEIGHT:
-        raise ValueError("温度尺寸为 %dx%d，预期 640x512" % (message.width, message.height))
+    if (message.width, message.height) not in SUPPORTED_DIMENSIONS:
+        raise ValueError("温度尺寸为 %dx%d，不是支持的输出档位" %
+                         (message.width, message.height))
     if message.step != message.width * 4:
         raise ValueError("温度 step=%d，预期 %d" % (message.step, message.width * 4))
     if len(message.data) != message.step * message.height:
@@ -125,8 +126,14 @@ class SynchronizedInbox:
             if partner is not None:
                 own.pop(key, None)
                 if visual:
+                    if (message.width, message.height) != (partner.width, partner.height):
+                        self._error = "画面与温度矩阵尺寸不一致"
+                        return
                     self._latest = (message, partner)
                 else:
+                    if (partner.width, partner.height) != (message.width, message.height):
+                        self._error = "画面与温度矩阵尺寸不一致"
+                        return
                     self._latest = (partner, message)
                 self._received += 1
                 self._last_received = time.monotonic()
@@ -172,7 +179,7 @@ class RosPreview:
         self._root.title(rospy.get_param("~window_title", "TM56 ROS 实时预览"))
         self._root.resizable(False, False)
         self._canvas = tk.Canvas(
-            self._root, width=EXPECTED_WIDTH, height=EXPECTED_HEIGHT,
+            self._root, width=640, height=512,
             background="black", highlightthickness=0
         )
         self._canvas.pack()
@@ -231,6 +238,7 @@ class RosPreview:
         ppm = bgr_to_ppm(visual)
         photo = self._tk.PhotoImage(data=ppm, format="PPM")
         minimum, center, maximum = temperature_summary(temperature)
+        self._canvas.configure(width=visual.width, height=visual.height)
         self._canvas.delete("all")
         self._canvas.create_image(0, 0, image=photo, anchor=self._tk.NW)
         self._canvas.image = photo

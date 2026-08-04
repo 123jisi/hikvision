@@ -6,6 +6,7 @@
   <arg name="camera_namespace" default="/$(arg driver_node_name)"/>
   <arg name="config" default="$(find hik_tm56_driver)/config/default.yaml"/>
   <arg name="camera_info_url" default=""/>
+  <arg name="resolution" default="640x512"/>
   <arg name="display_fps" default="15"/>
 
   <group if="$(arg start_driver)">
@@ -14,6 +15,7 @@
       <arg name="serial" value="$(arg serial)"/>
       <arg name="config" value="$(arg config)"/>
       <arg name="camera_info_url" value="$(arg camera_info_url)"/>
+      <arg name="resolution" value="$(arg resolution)"/>
     </include>
   </group>
 

@@ -4,6 +4,10 @@ frame_id: thermal_camera_optical_frame
 camera_name: thermal_camera
 camera_info_url: ""
 
+# ROS output profile: 640x512 (native), 320x256, or 160x128.
+# The TM56 sensor and SDK stream always stay at their native 640x512.
+resolution: "640x512"
+
 # Leave empty to use the SDK selected at build time (x86_64 or aarch64).
 # For a custom deployment, this must be that SDK's directory containing the .so files.
 sdk_library_path: ""

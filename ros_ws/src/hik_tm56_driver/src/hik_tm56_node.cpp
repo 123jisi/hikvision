@@ -2,13 +2,13 @@
 #include "hik_tm56_driver/SetThermometry.h"
 #include "hik_tm56_driver/device.hpp"
 #include "hik_tm56_driver/frame_parser.hpp"
+#include "hik_tm56_driver/output_resolution.hpp"
 #include "hik_tm56_driver/sdk_runtime.hpp"
 #include "hik_tm56_driver/stream.hpp"
 
 #include <camera_info_manager/camera_info_manager.h>
 #include <diagnostic_msgs/DiagnosticStatus.h>
 #include <diagnostic_updater/diagnostic_updater.h>
-#include <image_transport/image_transport.h>
 #include <ros/ros.h>
 #include <sensor_msgs/CameraInfo.h>
 #include <sensor_msgs/Image.h>
@@ -44,6 +44,18 @@ std::int64_t steadyNowNs() {
 bool hostIsBigEndian() {
   const std::uint16_t value = 0x0102;
   return *reinterpret_cast<const std::uint8_t*>(&value) == 0x01;
+}
+
+template <typename Message>
+ros::Publisher advertisePreservingHeaderSequence(ros::NodeHandle& node,
+                                                  const std::string& topic,
+                                                  std::uint32_t queue_size) {
+  ros::AdvertiseOptions options;
+  options.init<Message>(topic, queue_size);
+  // roscpp normally overwrites Header.seq independently for every publisher.
+  // One camera frame owns one sequence, so preserve the driver's value.
+  options.has_header = false;
+  return node.advertise(options);
 }
 
 struct QueuedPacket {
@@ -145,25 +157,51 @@ bool thermometryMatches(const ThermometryConfig& requested,
                              readback.reflective_temperature_c, 0.11));
 }
 
+sensor_msgs::CameraInfo scaledCameraInfo(sensor_msgs::CameraInfo info,
+                                         const std_msgs::Header& header,
+                                         const OutputResolution& resolution) {
+  info.header = header;
+  info.width = resolution.width;
+  info.height = resolution.height;
+  if (resolution.reduction == 1) return info;
+
+  const double scale = 1.0 / static_cast<double>(resolution.reduction);
+  info.K[0] *= scale;
+  info.K[2] *= scale;
+  info.K[4] *= scale;
+  info.K[5] *= scale;
+  info.P[0] *= scale;
+  info.P[2] *= scale;
+  info.P[3] *= scale;
+  info.P[5] *= scale;
+  info.P[6] *= scale;
+  info.P[7] *= scale;
+  info.roi.x_offset /= resolution.reduction;
+  info.roi.y_offset /= resolution.reduction;
+  info.roi.width /= resolution.reduction;
+  info.roi.height /= resolution.reduction;
+  return info;
+}
+
 }  // namespace
 
 class DriverNode {
  public:
-  DriverNode()
-      : private_nh_("~"), image_transport_(private_nh_), updater_(private_nh_) {
+  DriverNode() : private_nh_("~"), updater_(private_nh_) {
     loadParameters();
 
-    temperature_pub_ = private_nh_.advertise<sensor_msgs::Image>(
-        "temperature/image_raw", topic_queue_size_);
+    temperature_pub_ = advertisePreservingHeaderSequence<sensor_msgs::Image>(
+        private_nh_, "temperature/image_raw", topic_queue_size_);
     if (publish_temperature_raw_) {
-      temperature_raw_pub_ = private_nh_.advertise<sensor_msgs::Image>(
-          "temperature_raw/image_raw", topic_queue_size_);
+      temperature_raw_pub_ = advertisePreservingHeaderSequence<sensor_msgs::Image>(
+          private_nh_, "temperature_raw/image_raw", topic_queue_size_);
     }
     if (publish_visual_) {
-      visual_pub_ = image_transport_.advertise("image_raw", topic_queue_size_);
+      visual_pub_ = advertisePreservingHeaderSequence<sensor_msgs::Image>(
+          private_nh_, "image_raw", topic_queue_size_);
     }
-    camera_info_pub_ = private_nh_.advertise<sensor_msgs::CameraInfo>(
-        "camera_info", topic_queue_size_);
+    camera_info_pub_ = advertisePreservingHeaderSequence<sensor_msgs::CameraInfo>(
+        private_nh_, "camera_info", topic_queue_size_);
 
     camera_info_manager_ = std::make_unique<camera_info_manager::CameraInfoManager>(
         private_nh_, camera_name_, camera_info_url_);
@@ -253,6 +291,7 @@ class DriverNode {
     private_nh_.param<std::string>("camera_name", camera_name_, "thermal_camera");
     private_nh_.param<std::string>("camera_info_url", camera_info_url_, "");
     private_nh_.param<std::string>("sdk_library_path", sdk_library_path_, "");
+    private_nh_.param<std::string>("resolution", resolution_parameter_, "640x512");
     private_nh_.param("publish_temperature", publish_temperature_, true);
     private_nh_.param("publish_temperature_raw", publish_temperature_raw_, false);
     private_nh_.param("publish_visual", publish_visual_, true);
@@ -268,6 +307,9 @@ class DriverNode {
     frame_timeout_s_ = std::max(0.5, frame_timeout_s_);
     command_timeout_s_ = std::max(0.1, command_timeout_s_);
     queue_capacity_ = static_cast<std::size_t>(queue_capacity_parameter_);
+    output_resolution_ = parseOutputResolution(resolution_parameter_);
+    ROS_INFO_STREAM("TM56 native sensor resolution is 640x512; ROS output resolution is "
+                    << output_resolution_.name);
   }
 
   void connectCamera() {
@@ -380,25 +422,33 @@ class DriverNode {
     header.stamp = stamp;
     header.frame_id = frame_id_;
     // HCUSBSDK nFrameNum is not a reliable per-frame counter on this TM56/Linux
-    // path. Keep the ROS sequence monotonic and use the SDK value only for
-    // diagnostics/source-gap estimation.
+    // path. The publishers are configured to preserve this driver-owned common
+    // sequence instead of replacing it with independent roscpp counters.
     header.seq = ros_sequence_++;
 
     if (publish_temperature_ && temperature_pub_.getNumSubscribers() > 0) {
+      std::vector<float> reduced;
+      const std::vector<float>* pixels = &frame.temperature_c;
+      if (output_resolution_.reduction != 1) {
+        reduced = reduceTemperature(frame.temperature_c, frame.width, frame.height,
+                                    output_resolution_.reduction);
+        pixels = &reduced;
+      }
       sensor_msgs::Image image;
       image.header = header;
-      image.height = frame.height;
-      image.width = frame.width;
+      image.height = output_resolution_.height;
+      image.width = output_resolution_.width;
       image.encoding = sensor_msgs::image_encodings::TYPE_32FC1;
       image.is_bigendian = hostIsBigEndian();
-      image.step = frame.width * sizeof(float);
-      image.data.resize(frame.temperature_c.size() * sizeof(float));
-      std::memcpy(image.data.data(), frame.temperature_c.data(), image.data.size());
+      image.step = output_resolution_.width * sizeof(float);
+      image.data.resize(pixels->size() * sizeof(float));
+      std::memcpy(image.data.data(), pixels->data(), image.data.size());
       temperature_pub_.publish(image);
       temperature_published_.fetch_add(1);
     }
 
-    if (publish_temperature_raw_ && temperature_raw_pub_.getNumSubscribers() > 0) {
+    if (publish_temperature_raw_ &&
+        temperature_raw_pub_.getNumSubscribers() > 0) {
       sensor_msgs::Image image;
       image.header = header;
       image.height = frame.height;
@@ -413,23 +463,27 @@ class DriverNode {
     }
 
     if (publish_visual_ && visual_pub_.getNumSubscribers() > 0) {
+      std::vector<std::uint8_t> bgr;
+      Tm56FrameParser::yuyvToBgr(frame.yuyvData(), bgr);
+      if (output_resolution_.reduction != 1) {
+        bgr = reduceBgr(bgr, frame.width, frame.height,
+                        output_resolution_.reduction);
+      }
       sensor_msgs::Image image;
       image.header = header;
-      image.height = frame.height;
-      image.width = frame.width;
+      image.height = output_resolution_.height;
+      image.width = output_resolution_.width;
       image.encoding = sensor_msgs::image_encodings::BGR8;
       image.is_bigendian = false;
-      image.step = frame.width * 3U;
-      Tm56FrameParser::yuyvToBgr(frame.yuyvData(), image.data);
+      image.step = output_resolution_.width * 3U;
+      image.data = std::move(bgr);
       visual_pub_.publish(image);
       visual_published_.fetch_add(1);
     }
 
     if (camera_info_pub_.getNumSubscribers() > 0) {
-      auto camera_info = camera_info_manager_->getCameraInfo();
-      camera_info.header = header;
-      camera_info.width = frame.width;
-      camera_info.height = frame.height;
+      auto camera_info = scaledCameraInfo(camera_info_manager_->getCameraInfo(),
+                                          header, output_resolution_);
       camera_info_pub_.publish(camera_info);
     }
   }
@@ -587,8 +641,11 @@ class DriverNode {
       status.add("device ID", cached_system_info_.device_id);
     }
     status.add("temperature encoding", "32FC1 degrees Celsius");
-    status.add("width", kSensorWidth);
-    status.add("height", kSensorHeight);
+    status.add("native sensor width", kSensorWidth);
+    status.add("native sensor height", kSensorHeight);
+    status.add("output resolution", output_resolution_.name);
+    status.add("output width", output_resolution_.width);
+    status.add("output height", output_resolution_.height);
     status.add("measured valid fps", measuredFps());
     status.add("callback age s", callback_age);
     status.add("valid frame age s", valid_age);
@@ -634,9 +691,8 @@ class DriverNode {
   }
 
   ros::NodeHandle private_nh_;
-  image_transport::ImageTransport image_transport_;
   diagnostic_updater::Updater updater_;
-  image_transport::Publisher visual_pub_;
+  ros::Publisher visual_pub_;
   ros::Publisher temperature_pub_;
   ros::Publisher temperature_raw_pub_;
   ros::Publisher camera_info_pub_;
@@ -650,6 +706,8 @@ class DriverNode {
   std::string camera_name_;
   std::string camera_info_url_;
   std::string sdk_library_path_;
+  std::string resolution_parameter_;
+  OutputResolution output_resolution_;
   bool publish_temperature_ = true;
   bool publish_temperature_raw_ = false;
   bool publish_visual_ = true;

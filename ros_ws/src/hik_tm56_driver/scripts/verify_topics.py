@@ -9,6 +9,15 @@ import threading
 import rospy
 from sensor_msgs.msg import CameraInfo, Image
 
+SUPPORTED_RESOLUTIONS = {
+    "640x512": (640, 512),
+    "native": (640, 512),
+    "320x256": (320, 256),
+    "half": (320, 256),
+    "160x128": (160, 128),
+    "quarter": (160, 128),
+}
+
 
 def header_key(message):
     stamp = message.header.stamp
@@ -16,8 +25,9 @@ def header_key(message):
 
 
 class ContractVerifier:
-    def __init__(self, camera_namespace):
+    def __init__(self, camera_namespace, expected_dimensions):
         self._namespace = camera_namespace.rstrip("/")
+        self._expected_dimensions = expected_dimensions
         self._lock = threading.Lock()
         self._complete = threading.Event()
         self._errors = []
@@ -53,8 +63,11 @@ class ContractVerifier:
         try:
             if message.encoding != "32FC1":
                 raise ValueError("temperature encoding is %r, expected '32FC1'" % message.encoding)
-            if message.width != 640 or message.height != 512:
-                raise ValueError("temperature dimensions are %dx%d" % (message.width, message.height))
+            if (message.width, message.height) != self._expected_dimensions:
+                raise ValueError(
+                    "temperature dimensions are %dx%d, expected %dx%d"
+                    % ((message.width, message.height) + self._expected_dimensions)
+                )
             if message.step != message.width * 4:
                 raise ValueError("temperature step is %d" % message.step)
             if len(message.data) != message.step * message.height:
@@ -86,8 +99,11 @@ class ContractVerifier:
         try:
             if message.encoding != "bgr8":
                 raise ValueError("visual encoding is %r, expected 'bgr8'" % message.encoding)
-            if message.width != 640 or message.height != 512:
-                raise ValueError("visual dimensions are %dx%d" % (message.width, message.height))
+            if (message.width, message.height) != self._expected_dimensions:
+                raise ValueError(
+                    "visual dimensions are %dx%d, expected %dx%d"
+                    % ((message.width, message.height) + self._expected_dimensions)
+                )
             if message.step != message.width * 3:
                 raise ValueError("visual step is %d" % message.step)
             if len(message.data) != message.step * message.height:
@@ -100,8 +116,11 @@ class ContractVerifier:
 
     def _on_camera_info(self, message):
         try:
-            if message.width != 640 or message.height != 512:
-                raise ValueError("CameraInfo dimensions are %dx%d" % (message.width, message.height))
+            if (message.width, message.height) != self._expected_dimensions:
+                raise ValueError(
+                    "CameraInfo dimensions are %dx%d, expected %dx%d"
+                    % ((message.width, message.height) + self._expected_dimensions)
+                )
             with self._lock:
                 self._camera_info[header_key(message)] = True
                 self._check_complete_locked()
@@ -152,7 +171,14 @@ def main():
     rospy.init_node("verify_tm56_topics", anonymous=True)
     camera_namespace = rospy.get_param("~camera", "/thermal_camera")
     timeout = float(rospy.get_param("~timeout", 10.0))
-    verifier = ContractVerifier(camera_namespace)
+    resolution = rospy.get_param(
+        "~resolution",
+        rospy.get_param(camera_namespace.rstrip("/") + "/resolution", "640x512"),
+    )
+    if resolution not in SUPPORTED_RESOLUTIONS:
+        rospy.logerr("unsupported expected resolution %r", resolution)
+        return 1
+    verifier = ContractVerifier(camera_namespace, SUPPORTED_RESOLUTIONS[resolution])
     try:
         key, sample_range, frame_count = verifier.wait(timeout)
     except Exception as error:
@@ -161,12 +187,13 @@ def main():
     rospy.loginfo(
         "TM56 topic contract verified across %d synchronized frames: "
         "seq=%d stamp=%d.%09d frame_id=%s, "
-        "sampled_temperature=%.3f..%.3f C",
+        "resolution=%s sampled_temperature=%.3f..%.3f C",
         frame_count,
         key[0],
         key[1],
         key[2],
         key[3],
+        resolution,
         sample_range[0],
         sample_range[1],
     )

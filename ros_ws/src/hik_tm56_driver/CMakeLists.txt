@@ -193,6 +193,7 @@ add_library(hik_tm56_sdk
   src/device.cpp
   src/stream.cpp
   src/frame_parser.cpp
+  src/output_resolution.cpp
 )
 target_compile_features(hik_tm56_sdk PUBLIC cxx_std_17)
 target_compile_definitions(hik_tm56_sdk PRIVATE
@@ -227,6 +228,12 @@ if(CATKIN_ENABLE_TESTING)
     target_compile_features(frame_parser_test PUBLIC cxx_std_17)
     target_include_directories(frame_parser_test PRIVATE include)
     target_link_libraries(frame_parser_test hik_tm56_sdk)
+  endif()
+  catkin_add_gtest(output_resolution_test test/output_resolution_test.cpp)
+  if(TARGET output_resolution_test)
+    target_compile_features(output_resolution_test PUBLIC cxx_std_17)
+    target_include_directories(output_resolution_test PRIVATE include)
+    target_link_libraries(output_resolution_test hik_tm56_sdk)
   endif()
 endif()
 
